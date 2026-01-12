@@ -84,6 +84,9 @@ class parquet_reader_options {
   // Predicate filter as AST to filter output rows.
   std::optional<std::reference_wrapper<ast::expression const>> _filter;
 
+  // Explicit filter column names for hybrid scan (used when AST uses column indices instead of names)
+  std::optional<std::vector<std::string>> _filter_columns;
+
   // Whether to store string data as categorical type
   bool _convert_strings_to_categories = false;
   // Whether to use PANDAS metadata to load columns
@@ -243,6 +246,13 @@ class parquet_reader_options {
   [[nodiscard]] auto const& get_filter() const { return _filter; }
 
   /**
+   * @brief Returns explicit filter column names for hybrid scan.
+   *
+   * @return Filter column names; `nullopt` if not set (extract from AST instead)
+   */
+  [[nodiscard]] auto const& get_filter_columns() const { return _filter_columns; }
+
+  /**
    * @brief Returns timestamp type used to cast timestamp columns.
    *
    * @return Timestamp type used to cast timestamp columns
@@ -334,6 +344,20 @@ class parquet_reader_options {
    * @param filter AST expression to use as filter
    */
   void set_filter(ast::expression const& filter) { _filter = filter; }
+
+  /**
+   * @brief Sets explicit filter column names for hybrid scan.
+   *
+   * When set, hybrid scan will use these column names instead of extracting them from the AST.
+   * This is useful when the AST uses column indices (column_reference) instead of column names
+   * (column_name_reference).
+   *
+   * @param filter_columns Vector of filter column names
+   */
+  void set_filter_columns(std::vector<std::string> filter_columns)
+  {
+    _filter_columns = std::move(filter_columns);
+  }
 
   /**
    * @brief Sets to enable/disable conversion of strings to categories.
@@ -476,6 +500,18 @@ class parquet_reader_options_builder {
   parquet_reader_options_builder& filter(ast::expression const& filter)
   {
     options.set_filter(filter);
+    return *this;
+  }
+
+  /**
+   * @brief Sets explicit filter column names for hybrid scan.
+   *
+   * @param filter_columns Vector of filter column names
+   * @return this for chaining
+   */
+  parquet_reader_options_builder& filter_columns(std::vector<std::string> filter_columns)
+  {
+    options.set_filter_columns(std::move(filter_columns));
     return *this;
   }
 

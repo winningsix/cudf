@@ -109,9 +109,16 @@ void hybrid_scan_reader_impl::select_columns(read_columns_mode read_columns_mode
   // Select only columns required by the filter
   if (read_columns_mode == read_columns_mode::FILTER_COLUMNS) {
     if (_is_filter_columns_selected) { return; }
-    // list, struct, dictionary are not supported by AST filter yet.
-    _filter_columns_names =
-      cudf::io::parquet::detail::get_column_names_in_expression(options.get_filter(), {});
+    // Use explicit filter columns if provided, otherwise extract from AST expression.
+    // Explicit filter columns are needed when AST uses column_reference (indices) instead
+    // of column_name_reference (names).
+    if (options.get_filter_columns().has_value()) {
+      _filter_columns_names = options.get_filter_columns().value();
+    } else {
+      // list, struct, dictionary are not supported by AST filter yet.
+      _filter_columns_names =
+        cudf::io::parquet::detail::get_column_names_in_expression(options.get_filter(), {});
+    }
     // Select only filter columns using the base `select_columns` method
     std::tie(_input_columns, _output_buffers, _output_column_schemas) =
       _extended_metadata->select_columns(_filter_columns_names,

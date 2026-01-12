@@ -355,12 +355,19 @@ struct page_stats_caster : public stats_caster_base {
                             auto const page_row_count = page_row_offsets[column_page_idx + 1] -
                                                         page_row_offsets[column_page_idx];
                             auto const& null_count = column_index.null_counts.value()[page_idx];
-                            if (null_count == page_row_count) {
+                            if (null_count == 0) {
+                              // No nulls in this page - all rows are valid
                               is_null->val[column_page_idx] = false;
+                            } else if (null_count == page_row_count) {
+                              // All rows are null (note: null_pages should have been true)
+                              is_null->val[column_page_idx] = true;
                             } else if (null_count > 0 and null_count < page_row_count) {
+                              // Partial nulls - cannot determine per-row null status from page index
                               is_null->set_index(column_page_idx, std::nullopt, {});
                             } else {
-                              CUDF_FAIL("Invalid null count");
+                              // null_count > page_row_count is invalid
+                              CUDF_FAIL("Invalid null count: " + std::to_string(null_count) + 
+                                        " exceeds page_row_count: " + std::to_string(page_row_count));
                             }
                           }
                         });
