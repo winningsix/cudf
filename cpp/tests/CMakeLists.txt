@@ -673,6 +673,7 @@ ConfigureTest(
 ConfigureTest(
   DICTIONARY_TEST
   dictionary/add_keys_test.cpp
+  dictionary/aggregation_test.cpp
   dictionary/decode_test.cpp
   dictionary/encode_test.cpp
   dictionary/factories_test.cpp
