@@ -677,6 +677,7 @@ ConfigureTest(
   dictionary/encode_test.cpp
   dictionary/factories_test.cpp
   dictionary/fill_test.cpp
+  dictionary/filter_test.cpp
   dictionary/gather_test.cpp
   dictionary/remove_keys_test.cpp
   dictionary/scatter_test.cpp
