@@ -344,6 +344,10 @@ ConfigureTest(
   io/experimental/dictionary_filter_cache_test.cpp
 )
 ConfigureTest(
+  PARQUET_DICTIONARY_OUTPUT_TEST
+  io/experimental/parquet_dictionary_output_test.cpp
+)
+ConfigureTest(
   PARQUET_DELETION_VECTORS_TEST
   io/parquet_deletion_vectors_test.cu
   io/parquet_common.cpp

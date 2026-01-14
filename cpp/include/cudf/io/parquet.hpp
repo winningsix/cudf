@@ -104,6 +104,9 @@ class parquet_reader_options {
 
   std::optional<std::vector<reader_column_schema>> _reader_column_schema;
 
+  // Columns to output as dictionary-encoded (DICTIONARY32 type) instead of decoded values
+  std::optional<std::vector<std::string>> _dictionary_output_columns;
+
   /**
    * @brief Constructor from source info.
    *
@@ -265,6 +268,16 @@ class parquet_reader_options {
    * @return `true` if JIT compilation should be used for filtering
    */
   [[nodiscard]] bool is_enabled_use_jit_filter() const { return _use_jit_filter; }
+
+  /**
+   * @brief Returns column names to output as dictionary-encoded.
+   *
+   * @return Column names to output as DICTIONARY32 type; `nullopt` if not set
+   */
+  [[nodiscard]] auto const& get_dictionary_output_columns() const
+  {
+    return _dictionary_output_columns;
+  }
 
   /**
    * @brief Set a new source location
@@ -445,6 +458,28 @@ class parquet_reader_options {
    * @param type The timestamp data_type to which all timestamp columns need to be cast
    */
   void set_timestamp_type(data_type type) { _timestamp_type = type; }
+
+  /**
+   * @brief Sets columns to output as dictionary-encoded (DICTIONARY32 type).
+   *
+   * When specified, these columns will be read as dictionary columns with:
+   * - Keys: The unique dictionary values from the Parquet file
+   * - Indices: INT32 indices referencing the keys
+   *
+   * This is useful for:
+   * - Reducing memory bandwidth for low-cardinality columns
+   * - Enabling dictionary-aware filter and aggregation optimizations
+   *
+   * @note Only columns that are dictionary-encoded in the Parquet file can be output
+   * as dictionary columns. If a column's pages are not dictionary-encoded, the column
+   * will be output as a regular decoded column.
+   *
+   * @param col_names Vector of column names to output as dictionary-encoded
+   */
+  void set_dictionary_output_columns(std::vector<std::string> col_names)
+  {
+    _dictionary_output_columns = std::move(col_names);
+  }
 };
 
 /**
@@ -663,6 +698,18 @@ class parquet_reader_options_builder {
   parquet_reader_options_builder& use_jit_filter(bool use_jit_filter)
   {
     options._use_jit_filter = use_jit_filter;
+    return *this;
+  }
+
+  /**
+   * @brief Sets columns to output as dictionary-encoded (DICTIONARY32 type).
+   *
+   * @param col_names Vector of column names to output as dictionary-encoded
+   * @return this for chaining
+   */
+  parquet_reader_options_builder& dictionary_output_columns(std::vector<std::string> col_names)
+  {
+    options._dictionary_output_columns = std::move(col_names);
     return *this;
   }
 
