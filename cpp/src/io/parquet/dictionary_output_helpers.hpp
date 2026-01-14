@@ -16,7 +16,7 @@
 #include <cudf/io/parquet.hpp>
 
 #include <rmm/cuda_stream_view.hpp>
-#include <rmm/device_async_resource_ref.hpp>
+#include <rmm/resource_ref.hpp>
 
 #include <optional>
 #include <string>
