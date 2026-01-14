@@ -456,7 +456,7 @@ host_vector<typename Container::value_type> make_host_vector(Container const& c,
 template <typename T>
 host_vector<T> make_pinned_vector_async(size_t size, rmm::cuda_stream_view stream)
 {
-  return host_vector<T>(size, {cudf::get_pinned_memory_resource(), stream});
+  return host_vector<T>(size, rmm_host_allocator<T>(cudf::get_pinned_memory_resource(), stream));
 }
 
 /**

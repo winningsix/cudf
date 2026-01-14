@@ -53,7 +53,7 @@ OutputType reduce(InputIterator begin,
     cuda::std::execution::prop{cuda::get_stream_t{}, cuda::stream_ref{stream.value()}},
     cuda::std::execution::prop{cuda::mr::get_memory_resource_t{},
                                cudf::get_current_device_resource_ref()}};
-  cub::DeviceReduce::Reduce(
+  [[maybe_unused]] auto status = cub::DeviceReduce::Reduce(
     begin, static_cast<OutputType*>(d_result.data()), num_items, binary_op, init, env);
 
   // Copy result back to host via pinned memory

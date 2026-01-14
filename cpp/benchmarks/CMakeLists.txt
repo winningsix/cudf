@@ -288,6 +288,13 @@ ConfigureNVBench(
 )
 
 # ##################################################################################################
+# * dictionary filter cache benchmark
+# ----------------------------------------------------------------------
+ConfigureNVBench(
+  DICTIONARY_FILTER_CACHE_NVBENCH io/parquet/experimental/dictionary_filter_cache_benchmark.cpp
+)
+
+# ##################################################################################################
 # * parquet deletion vector benchmark
 # ----------------------------------------------------------------------
 ConfigureNVBench(

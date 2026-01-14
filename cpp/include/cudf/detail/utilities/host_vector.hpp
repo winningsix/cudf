@@ -110,6 +110,28 @@ class rmm_host_allocator {
   {
   }
 
+  /**
+   * @brief Construct from a `rmm::host_device_async_resource_ref`
+   */
+#ifdef __CUDACC__
+#pragma nv_exec_check_disable
+#endif
+  rmm_host_allocator(rmm::host_device_async_resource_ref _mr, rmm::cuda_stream_view _stream)
+    : mr(_mr), stream(_stream), _is_device_accessible{true}
+  {
+  }
+
+  /**
+   * @brief Construct from a `rmm::host_async_resource_ref`
+   */
+#ifdef __CUDACC__
+#pragma nv_exec_check_disable
+#endif
+  rmm_host_allocator(rmm::host_async_resource_ref _mr, rmm::cuda_stream_view _stream)
+    : mr(_mr), stream(_stream), _is_device_accessible{false}
+  {
+  }
+
 #ifdef __CUDACC__
 #pragma nv_exec_check_disable
 #endif
