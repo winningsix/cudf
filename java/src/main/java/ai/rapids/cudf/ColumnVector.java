@@ -940,6 +940,47 @@ public final class ColumnVector extends ColumnView {
   static native long makeEmptyCudfColumn(int type, int scale);
 
   /////////////////////////////////////////////////////////////////////////////
+  // DICTIONARY AGGREGATION NATIVE METHODS
+  /////////////////////////////////////////////////////////////////////////////
+
+  /**
+   * Count rows by dictionary key.
+   * @param dictColumnHandle Handle to dictionary column
+   * @return Array of [keys_column, counts_column] handles
+   */
+  static native long[] countByDictionary(long dictColumnHandle);
+
+  /**
+   * Sum values by dictionary key.
+   * @param dictColumnHandle Handle to dictionary column (keys)
+   * @param valuesColumnHandle Handle to values column
+   * @return Array of [keys_column, sums_column] handles
+   */
+  static native long[] sumByDictionary(long dictColumnHandle, long valuesColumnHandle);
+
+  /**
+   * Average values by dictionary key.
+   * @param dictColumnHandle Handle to dictionary column (keys)
+   * @param valuesColumnHandle Handle to values column
+   * @return Array of [keys_column, avgs_column] handles
+   */
+  static native long[] avgByDictionary(long dictColumnHandle, long valuesColumnHandle);
+
+  /**
+   * Check if a column is dictionary encoded.
+   * @param columnHandle Handle to column
+   * @return true if dictionary encoded
+   */
+  static native boolean isDictionaryEncoded(long columnHandle);
+
+  /**
+   * Get the number of unique keys in a dictionary column.
+   * @param dictColumnHandle Handle to dictionary column
+   * @return Number of unique dictionary keys
+   */
+  static native long getDictionaryKeyCount(long dictColumnHandle);
+
+  /////////////////////////////////////////////////////////////////////////////
   // HELPER CLASSES
   /////////////////////////////////////////////////////////////////////////////
 

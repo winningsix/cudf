@@ -89,6 +89,8 @@ class parquet_reader_options {
 
   // Whether to store string data as categorical type
   bool _convert_strings_to_categories = false;
+  // Whether to preserve Parquet dictionary encoding for eligible columns
+  bool _preserve_dictionary_encoding = false;
   // Whether to use PANDAS metadata to load columns
   bool _use_pandas_metadata = true;
   // Whether to read and use ARROW schema
@@ -149,6 +151,16 @@ class parquet_reader_options {
   [[nodiscard]] bool is_enabled_convert_strings_to_categories() const
   {
     return _convert_strings_to_categories;
+  }
+
+  /**
+   * @brief Returns boolean depending on whether to preserve dictionary encoding.
+   *
+   * @return `true` if dictionary encoding is preserved
+   */
+  [[nodiscard]] bool is_enabled_preserve_dictionary_encoding() const
+  {
+    return _preserve_dictionary_encoding;
   }
 
   /**
@@ -380,6 +392,13 @@ class parquet_reader_options {
   void enable_convert_strings_to_categories(bool val) { _convert_strings_to_categories = val; }
 
   /**
+   * @brief Sets to enable/disable preserving Parquet dictionary encoding.
+   *
+   * @param val Boolean indicating whether to preserve dictionary encoding
+   */
+  void set_preserve_dictionary_encoding(bool val) { _preserve_dictionary_encoding = val; }
+
+  /**
    * @brief Sets to enable/disable use of pandas metadata to read.
    *
    * @param val Boolean indicating whether to use pandas metadata
@@ -559,6 +578,18 @@ class parquet_reader_options_builder {
   parquet_reader_options_builder& convert_strings_to_categories(bool val)
   {
     options._convert_strings_to_categories = val;
+    return *this;
+  }
+
+  /**
+   * @brief Sets to enable/disable preserving Parquet dictionary encoding.
+   *
+   * @param val Boolean value to enable/disable preserving dictionary encoding
+   * @return this for chaining
+   */
+  parquet_reader_options_builder& preserve_dictionary_encoding(bool val)
+  {
+    options._preserve_dictionary_encoding = val;
     return *this;
   }
 

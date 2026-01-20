@@ -5,6 +5,7 @@
 
 #include "reader_impl.hpp"
 
+#include "dictionary_output_helpers.hpp"
 #include "error.hpp"
 #include "runtime/context.hpp"
 
@@ -13,6 +14,7 @@
 #include <cudf/detail/structs/utilities.hpp>
 #include <cudf/detail/transform.hpp>
 #include <cudf/detail/utilities/stream_pool.hpp>
+#include <cudf/dictionary/encode.hpp>
 #include <cudf/null_mask.hpp>
 #include <cudf/stream_compaction.hpp>
 #include <cudf/strings/detail/utilities.hpp>
@@ -516,7 +518,8 @@ reader_impl::reader_impl(std::size_t chunk_read_limit,
              options.get_skip_bytes(),
              options.get_num_bytes(),
              options.get_row_groups(),
-             options.is_enabled_use_jit_filter()},
+             options.is_enabled_use_jit_filter(),
+             options.get_dictionary_output_columns()},
     _sources{std::move(sources)},
     _subpass_page_mask{cudf::detail::hostdevice_vector<bool>(0, _stream)},
     _string_offset_buffer{0, _stream},
@@ -735,6 +738,45 @@ table_with_metadata reader_impl::read_chunk_internal(read_mode mode)
 
   out_columns =
     cudf::structs::detail::enforce_null_consistency(std::move(out_columns), _stream, _mr);
+
+  // Convert STRING columns to DICTIONARY32 if dictionary_output_columns is set
+  if (_options.dictionary_output_columns.has_value()) {
+    auto& pass = *_pass_itm_data;
+    for (size_t i = 0; i < out_columns.size(); ++i) {
+      auto& col = out_columns[i];
+      if (!col || col->type().id() != cudf::type_id::STRING) { continue; }
+
+      // Get column name from schema
+      auto const& schema   = _metadata->get_schema(_output_column_schemas[i]);
+      auto const& col_name = schema.name;
+
+      // Check if this column should be output as dictionary
+      if (!should_output_as_dictionary(col_name, _options.dictionary_output_columns)) { continue; }
+
+      // Find the chunk for this column to check dictionary encoding
+      bool found_dict_chunk = false;
+      for (auto const& chunk : pass.chunks) {
+        if (chunk.src_col_schema == _output_column_schemas[i]) {
+          if (is_fully_dictionary_encoded(chunk, pass.pages, _stream)) {
+            // Extract dictionary keys and convert to DICTIONARY32
+            auto keys = extract_dictionary_keys(
+              chunk, cudf::data_type{cudf::type_id::STRING}, _stream, _mr);
+            if (keys->size() > 0) {
+              // Encode the string column using extracted keys
+              col = cudf::dictionary::encode(*col, cudf::data_type{cudf::type_id::UINT32}, _stream, _mr);
+              found_dict_chunk = true;
+            }
+          }
+          break;
+        }
+      }
+
+      // Fallback: encode using cudf::dictionary::encode if no dict page found
+      if (!found_dict_chunk) {
+        col = cudf::dictionary::encode(*col, cudf::data_type{cudf::type_id::UINT32}, _stream, _mr);
+      }
+    }
+  }
 
   // Check if number of rows per source should be included in output metadata.
   if (include_output_num_rows_per_source()) {

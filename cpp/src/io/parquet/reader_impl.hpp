@@ -425,6 +425,8 @@ class reader_impl {
     std::optional<size_t> num_bytes;
     std::vector<std::vector<size_type>> row_group_indices;
     bool use_jit_filter = false;
+    // Columns to output as dictionary-encoded (DICTIONARY32 type)
+    std::optional<std::vector<std::string>> dictionary_output_columns;
   } _options;
 
   // name to reference converter to extract AST output filter

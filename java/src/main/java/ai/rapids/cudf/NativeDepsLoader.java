@@ -44,7 +44,12 @@ public class NativeDepsLoader {
    */
   private static final String[][] loadOrder = new String[][]{
       new String[]{
-          "nvcomp"
+          "nvcomp",
+          "rapids_logger"  // must load before rmm
+      },
+      new String[]{
+          "rmm",
+          "kvikio"
       },
       new String[]{
           "cudf"

@@ -31,6 +31,8 @@ Java_ai_rapids_cudf_ParquetChunkedReader_create(JNIEnv* env,
                                                 jlong pass_read_limit,
                                                 jobjectArray filter_col_names,
                                                 jbooleanArray j_col_binary_read,
+                                                jboolean j_preserve_dict_encoding,
+                                                jobjectArray j_dict_output_columns,
                                                 jstring inp_file_path,
                                                 jlongArray addrs_sizes,
                                                 jint unit)
@@ -57,6 +59,7 @@ Java_ai_rapids_cudf_ParquetChunkedReader_create(JNIEnv* env,
     }
 
     cudf::jni::native_jstringArray n_filter_col_names(env, filter_col_names);
+    cudf::jni::native_jstringArray n_dict_output_columns(env, j_dict_output_columns);
 
     // TODO: This variable is unused now, but we still don't know what to do with it yet.
     // As such, it needs to stay here for a little more time before we decide to use it again,
@@ -78,11 +81,15 @@ Java_ai_rapids_cudf_ParquetChunkedReader_create(JNIEnv* env,
     if (n_filter_col_names.size() > 0) {
       opts_builder = opts_builder.columns(n_filter_col_names.as_cpp_vector());
     }
-    auto const read_opts = opts_builder.convert_strings_to_categories(false)
-                             .timestamp_type(cudf::data_type(static_cast<cudf::type_id>(unit)))
-                             // Ignore any missing projected column(s) by default
-                             .ignore_missing_columns(true)
-                             .build();
+    auto read_opts = opts_builder.convert_strings_to_categories(false)
+                       .timestamp_type(cudf::data_type(static_cast<cudf::type_id>(unit)))
+                       // Ignore any missing projected column(s) by default
+                       .ignore_missing_columns(true)
+                       .build();
+    read_opts.set_preserve_dictionary_encoding(j_preserve_dict_encoding);
+    if (n_dict_output_columns.size() > 0) {
+      read_opts.set_dictionary_output_columns(n_dict_output_columns.as_cpp_vector());
+    }
     n_addrs_sizes.cancel();
     n_col_binary_read.cancel();
     auto reader_handle = reinterpret_cast<jlong>(
@@ -103,6 +110,8 @@ Java_ai_rapids_cudf_ParquetChunkedReader_createWithDataSource(JNIEnv* env,
                                                               jlong chunk_read_limit,
                                                               jobjectArray filter_col_names,
                                                               jbooleanArray j_col_binary_read,
+                                                              jboolean j_preserve_dict_encoding,
+                                                              jobjectArray j_dict_output_columns,
                                                               jint unit,
                                                               jlong ds_handle)
 {
@@ -114,6 +123,7 @@ Java_ai_rapids_cudf_ParquetChunkedReader_createWithDataSource(JNIEnv* env,
     cudf::jni::auto_set_device(env);
 
     cudf::jni::native_jstringArray n_filter_col_names(env, filter_col_names);
+    cudf::jni::native_jstringArray n_dict_output_columns(env, j_dict_output_columns);
 
     // TODO: This variable is unused now, but we still don't know what to do with it yet.
     // As such, it needs to stay here for a little more time before we decide to use it again,
@@ -128,11 +138,15 @@ Java_ai_rapids_cudf_ParquetChunkedReader_createWithDataSource(JNIEnv* env,
     if (n_filter_col_names.size() > 0) {
       opts_builder = opts_builder.columns(n_filter_col_names.as_cpp_vector());
     }
-    auto const read_opts = opts_builder.convert_strings_to_categories(false)
-                             .timestamp_type(cudf::data_type(static_cast<cudf::type_id>(unit)))
-                             // Ignore any missing projected column(s) by default
-                             .ignore_missing_columns(true)
-                             .build();
+    auto read_opts = opts_builder.convert_strings_to_categories(false)
+                       .timestamp_type(cudf::data_type(static_cast<cudf::type_id>(unit)))
+                       // Ignore any missing projected column(s) by default
+                       .ignore_missing_columns(true)
+                       .build();
+    read_opts.set_preserve_dictionary_encoding(j_preserve_dict_encoding);
+    if (n_dict_output_columns.size() > 0) {
+      read_opts.set_dictionary_output_columns(n_dict_output_columns.as_cpp_vector());
+    }
 
     return reinterpret_cast<jlong>(
       new cudf::io::chunked_parquet_reader(static_cast<std::size_t>(chunk_read_limit), read_opts));

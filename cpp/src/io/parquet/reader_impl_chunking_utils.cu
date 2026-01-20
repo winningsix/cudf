@@ -272,7 +272,7 @@ adjust_cumulative_sizes(device_span<cumulative_page_info const> c_info,
                       c_info.begin(),
                       c_info.end(),
                       end_row_indices.begin(),
-                      [] __device__(auto const& c) { return c.end_row_index; });
+                      [] __device__(auto const& c) -> size_t { return c.end_row_index; });
 
     auto tmp_bytes = std::size_t{0};
     cub::DeviceRadixSort::SortPairs(nullptr,
@@ -301,7 +301,7 @@ adjust_cumulative_sizes(device_span<cumulative_page_info const> c_info,
                       sort_order.begin(),
                       sort_order.end(),
                       c_info_sorted.begin(),
-                      [c_info] __device__(std::size_t i) { return c_info[i]; });
+                      [c_info] __device__(std::size_t i) -> cumulative_page_info { return c_info[i]; });
   }
 
   // page keys grouped by split.
@@ -626,7 +626,7 @@ std::vector<row_range> compute_page_splits_by_row(device_span<cumulative_page_in
     thrust::all_of(rmm::exec_policy(stream),
                    comp_res.begin(),
                    comp_res.end(),
-                   [] __device__(auto const& res) { return res.status == codec_status::SUCCESS; }),
+                   [] __device__(auto const& res) -> bool { return res.status == codec_status::SUCCESS; }),
     "Error during decompression");
 
   return {std::move(pass_decomp_pages), std::move(subpass_decomp_pages)};
@@ -753,7 +753,7 @@ rmm::device_uvector<size_t> compute_decompression_scratch_sizes(
                         temp_spans.begin(),
                         temp_spans.end(),
                         page_spans.begin(),
-                        [] __device__(auto const& span) { return span.data() != nullptr; });
+                        [] __device__(auto const& span) -> bool { return span.data() != nullptr; });
       if (end_iter == page_spans.begin()) {
         // No pages compressed with this codec, skip
         continue;
