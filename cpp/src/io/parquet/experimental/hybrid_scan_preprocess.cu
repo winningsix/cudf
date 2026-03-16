@@ -22,6 +22,7 @@
 #include <thrust/sequence.h>
 
 #include <numeric>
+#include <algorithm>
 
 namespace cudf::io::parquet::experimental::detail {
 
@@ -315,6 +316,225 @@ void hybrid_scan_reader_impl::update_row_mask(cudf::column_view const& in_row_ma
     cudf::set_null_mask(out_row_mask.null_mask(), 0, total_rows, true, stream);
     out_row_mask.set_null_count(0);
   }
+}
+
+
+namespace {
+
+using parquet::detail::ColumnChunkDesc;
+using parquet::detail::PageInfo;
+using parquet::detail::decode_kernel_mask;
+
+decode_kernel_mask cpu_kernel_mask_for_page(PageInfo const& page, ColumnChunkDesc const& chunk)
+{
+  if (page.flags & parquet::detail::PAGEINFO_FLAGS_DICTIONARY) {
+    return decode_kernel_mask::NONE;
+  }
+
+  auto is_nested_fn = [](ColumnChunkDesc const& c) { return c.max_nesting_depth > 1; };
+  auto is_list_fn = [](ColumnChunkDesc const& c) {
+    return c.max_level[parquet::detail::level_type::REPETITION] > 0;
+  };
+  auto is_byte_array_fn = [](ColumnChunkDesc const& c) {
+    return c.physical_type == parquet::Type::BYTE_ARRAY;
+  };
+  auto is_boolean_fn = [](ColumnChunkDesc const& c) {
+    return c.physical_type == parquet::Type::BOOLEAN;
+  };
+  auto is_string_col_fn = [](ColumnChunkDesc const& c) {
+    if (c.logical_type.has_value() &&
+        c.logical_type->type == parquet::LogicalType::DECIMAL) {
+      return false;
+    }
+    auto nba = c.physical_type == parquet::Type::BYTE_ARRAY && !c.is_strings_to_cat;
+    auto flba = c.physical_type == parquet::Type::FIXED_LEN_BYTE_ARRAY;
+    return nba || flba;
+  };
+
+  using Enc = parquet::Encoding;
+
+  if (page.encoding == Enc::DELTA_BINARY_PACKED) {
+    return decode_kernel_mask::DELTA_BINARY;
+  } else if (page.encoding == Enc::DELTA_BYTE_ARRAY) {
+    return decode_kernel_mask::DELTA_BYTE_ARRAY;
+  } else if (page.encoding == Enc::DELTA_LENGTH_BYTE_ARRAY) {
+    return decode_kernel_mask::DELTA_LENGTH_BA;
+  } else if (is_boolean_fn(chunk)) {
+    return is_list_fn(chunk)     ? decode_kernel_mask::BOOLEAN_LIST
+         : is_nested_fn(chunk)   ? decode_kernel_mask::BOOLEAN_NESTED
+                                 : decode_kernel_mask::BOOLEAN;
+  }
+
+  if (is_string_col_fn(chunk)) {
+    if (page.encoding == Enc::PLAIN) {
+      return is_list_fn(chunk)     ? decode_kernel_mask::STRING_LIST
+           : is_nested_fn(chunk)   ? decode_kernel_mask::STRING_NESTED
+                                   : decode_kernel_mask::STRING;
+    } else if (page.encoding == Enc::PLAIN_DICTIONARY || page.encoding == Enc::RLE_DICTIONARY) {
+      return is_list_fn(chunk)     ? decode_kernel_mask::STRING_DICT_LIST
+           : is_nested_fn(chunk)   ? decode_kernel_mask::STRING_DICT_NESTED
+                                   : decode_kernel_mask::STRING_DICT;
+    } else if (page.encoding == Enc::BYTE_STREAM_SPLIT) {
+      return is_list_fn(chunk)     ? decode_kernel_mask::STRING_STREAM_SPLIT_LIST
+           : is_nested_fn(chunk)   ? decode_kernel_mask::STRING_STREAM_SPLIT_NESTED
+                                   : decode_kernel_mask::STRING_STREAM_SPLIT;
+    }
+  }
+
+  if (!is_byte_array_fn(chunk)) {
+    if (page.encoding == Enc::PLAIN) {
+      return is_list_fn(chunk)     ? decode_kernel_mask::FIXED_WIDTH_NO_DICT_LIST
+           : is_nested_fn(chunk)   ? decode_kernel_mask::FIXED_WIDTH_NO_DICT_NESTED
+                                   : decode_kernel_mask::FIXED_WIDTH_NO_DICT;
+    } else if (page.encoding == Enc::PLAIN_DICTIONARY || page.encoding == Enc::RLE_DICTIONARY) {
+      return is_list_fn(chunk)     ? decode_kernel_mask::FIXED_WIDTH_DICT_LIST
+           : is_nested_fn(chunk)   ? decode_kernel_mask::FIXED_WIDTH_DICT_NESTED
+                                   : decode_kernel_mask::FIXED_WIDTH_DICT;
+    } else if (page.encoding == Enc::BYTE_STREAM_SPLIT) {
+      return is_list_fn(chunk)     ? decode_kernel_mask::BYTE_STREAM_SPLIT_FIXED_WIDTH_LIST
+           : is_nested_fn(chunk)   ? decode_kernel_mask::BYTE_STREAM_SPLIT_FIXED_WIDTH_NESTED
+                                   : decode_kernel_mask::BYTE_STREAM_SPLIT_FIXED_WIDTH_FLAT;
+    }
+  }
+
+  if (page.encoding == Enc::BYTE_STREAM_SPLIT) {
+    return decode_kernel_mask::BYTE_STREAM_SPLIT;
+  }
+
+  return decode_kernel_mask::GENERAL;
+}
+
+}  // anonymous namespace
+
+void hybrid_scan_reader_impl::setup_compressed_data_with_cpu_pages(
+  cudf::host_span<cudf::device_span<uint8_t const> const> column_chunk_data,
+  cudf::host_span<std::vector<cpu_page_header> const> cpu_pages)
+{
+  CUDF_FUNC_RANGE();
+
+  auto& pass = *_pass_itm_data;
+  pass.has_compressed_data = setup_column_chunks(column_chunk_data);
+
+  size_t total_pages = 0;
+  for (auto const& chunk_pages : cpu_pages) {
+    total_pages += chunk_pages.size();
+  }
+  if (total_pages == 0) { return; }
+
+  auto& chunks = pass.chunks;
+
+  // Set page counts per chunk from CPU data
+  size_t chunk_idx = 0;
+  for (auto const& chunk_pages : cpu_pages) {
+    int32_t dict_pg = 0, data_pg = 0;
+    for (auto const& pg : chunk_pages) {
+      if (pg.page_type == 2) { dict_pg++; } else { data_pg++; }
+    }
+    chunks[chunk_idx].num_dict_pages = dict_pg;
+    chunks[chunk_idx].num_data_pages = data_pg;
+    chunk_idx++;
+  }
+
+  // Build unsorted pages on CPU
+  std::vector<PageInfo> unsorted(total_pages);
+  size_t page_idx = 0;
+  chunk_idx = 0;
+
+  for (auto const& chunk_pages : cpu_pages) {
+    auto const& chunk = chunks[chunk_idx];
+    auto const* device_base = column_chunk_data[chunk_idx].data();
+
+    for (auto const& cpg : chunk_pages) {
+      auto& pi = unsorted[page_idx];
+      std::memset(&pi, 0, sizeof(PageInfo));
+
+      pi.compressed_page_size = cpg.compressed_page_size;
+      pi.uncompressed_page_size = cpg.uncompressed_page_size;
+      pi.num_input_values = cpg.num_values;
+      pi.chunk_idx = static_cast<int32_t>(chunk_idx);
+      pi.src_col_schema = chunk.src_col_schema;
+      pi.encoding = static_cast<parquet::Encoding>(cpg.encoding);
+      pi.definition_level_encoding =
+        static_cast<parquet::Encoding>(cpg.definition_level_encoding);
+      pi.repetition_level_encoding =
+        static_cast<parquet::Encoding>(cpg.repetition_level_encoding);
+      pi.page_data = const_cast<uint8_t*>(device_base + cpg.data_offset);
+
+      switch (cpg.page_type) {
+        case 0:  // DATA_PAGE
+          pi.flags = 0;
+          pi.num_rows = cpg.num_values;
+          break;
+        case 3:  // DATA_PAGE_V2
+          pi.flags = parquet::detail::PAGEINFO_FLAGS_V2;
+          pi.definition_level_encoding = parquet::Encoding::RLE;
+          pi.repetition_level_encoding = parquet::Encoding::RLE;
+          pi.lvl_bytes[parquet::detail::level_type::DEFINITION] = cpg.lvl_bytes_def;
+          pi.lvl_bytes[parquet::detail::level_type::REPETITION] = cpg.lvl_bytes_rep;
+          pi.is_compressed = cpg.is_compressed;
+          pi.num_rows = cpg.num_values;
+          break;
+        case 2:  // DICTIONARY_PAGE
+          pi.flags = parquet::detail::PAGEINFO_FLAGS_DICTIONARY;
+          break;
+        default:
+          break;
+      }
+
+      pi.kernel_mask = cpu_kernel_mask_for_page(pi, chunk);
+      page_idx++;
+    }
+    chunk_idx++;
+  }
+
+  // Sort pages by src_col_index (CPU stable sort, same as GPU sort_pages)
+  std::vector<size_t> sort_indices(total_pages);
+  std::iota(sort_indices.begin(), sort_indices.end(), 0);
+  std::stable_sort(sort_indices.begin(), sort_indices.end(),
+    [&](size_t a, size_t b) {
+      return chunks[unsorted[a].chunk_idx].src_col_index <
+             chunks[unsorted[b].chunk_idx].src_col_index;
+    });
+
+  pass.pages = cudf::detail::hostdevice_vector<PageInfo>(total_pages, _stream);
+  for (size_t i = 0; i < total_pages; i++) {
+    pass.pages[i] = unsorted[sort_indices[i]];
+  }
+
+  // Compute page_offsets (exclusive scan of page counts per column)
+  auto const num_columns = _input_columns.size();
+  std::vector<size_type> h_page_counts(num_columns + 1, 0);
+  for (size_t i = 0; i < total_pages; i++) {
+    auto const col_idx = chunks[pass.pages[i].chunk_idx].src_col_index;
+    if (col_idx >= 0 && static_cast<size_t>(col_idx) < num_columns) {
+      h_page_counts[col_idx]++;
+    }
+  }
+  std::vector<size_type> h_page_offsets(num_columns + 1, 0);
+  for (size_t i = 0; i < num_columns; i++) {
+    h_page_offsets[i + 1] = h_page_offsets[i] + h_page_counts[i];
+  }
+  pass.page_offsets = rmm::device_uvector<size_type>(num_columns + 1, _stream);
+  CUDF_CUDA_TRY(cudaMemcpyAsync(pass.page_offsets.data(),
+                                  h_page_offsets.data(),
+                                  (num_columns + 1) * sizeof(size_type),
+                                  cudaMemcpyHostToDevice,
+                                  _stream.value()));
+
+  // Set dict_page for each chunk (device pointer into pass.pages)
+  for (size_t i = 0; i < total_pages; i++) {
+    auto& pg = pass.pages[i];
+    if (pg.flags & parquet::detail::PAGEINFO_FLAGS_DICTIONARY) {
+      chunks[pg.chunk_idx].dict_page = &pass.pages.d_begin()[i];
+    }
+  }
+
+  // Async upload to device — NO synchronize needed here!
+  pass.pages.host_to_device_async(_stream);
+  pass.chunks.host_to_device_async(_stream);
+
+  CUDF_EXPECTS(pass.page_offsets.size() - 1 == num_columns,
+               "Encountered page_offsets / num_columns mismatch");
 }
 
 }  // namespace cudf::io::parquet::experimental::detail

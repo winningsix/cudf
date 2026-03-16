@@ -251,6 +251,18 @@ class hybrid_scan_reader_impl : public parquet::detail::reader_impl {
     rmm::cuda_stream_view stream,
     rmm::device_async_resource_ref mr);
 
+  void setup_chunking_for_payload_columns(
+    std::size_t chunk_read_limit,
+    std::size_t pass_read_limit,
+    cudf::host_span<std::vector<size_type> const> row_group_indices,
+    cudf::column_view const& row_mask,
+    use_data_page_mask mask_data_pages,
+    cudf::host_span<cudf::device_span<uint8_t const> const> column_chunk_data,
+    cudf::host_span<std::vector<cpu_page_header> const> cpu_pages,
+    parquet_reader_options const& options,
+    rmm::cuda_stream_view stream,
+    rmm::device_async_resource_ref mr);
+
   /**
    * @copydoc cudf::io::experimental::hybrid_scan::materialize_payload_columns_chunk
    */
@@ -463,6 +475,14 @@ class hybrid_scan_reader_impl : public parquet::detail::reader_impl {
     cudf::host_span<cudf::device_span<uint8_t const> const> column_chunk_data);
 
   /**
+   * @brief Setup compressed data using CPU pre-parsed page headers.
+   * Skips GPU count_page_headers + decode_page_headers + sort_pages + their syncs.
+   */
+  void setup_compressed_data_with_cpu_pages(
+    cudf::host_span<cudf::device_span<uint8_t const> const> column_chunk_data,
+    cudf::host_span<std::vector<cpu_page_header> const> cpu_pages);
+
+  /**
    * @brief Reset the internal state of the reader.
    */
   void reset_internal_state();
@@ -525,6 +545,10 @@ class hybrid_scan_reader_impl : public parquet::detail::reader_impl {
   bool _is_filter_columns_selected{false};
   bool _is_payload_columns_selected{false};
   bool _is_all_columns_selected{false};
+
+  // CPU pre-parsed page headers (set via setup_chunking overload, consumed in setup_next_pass)
+  std::optional<std::vector<std::vector<cpu_page_header>>> _cpu_preparsed_pages;
 };
 
 }  // namespace cudf::io::parquet::experimental::detail
+

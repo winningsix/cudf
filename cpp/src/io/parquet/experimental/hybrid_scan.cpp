@@ -320,6 +320,33 @@ void hybrid_scan_reader::setup_chunking_for_payload_columns(
                                                    mr);
 }
 
+void hybrid_scan_reader::setup_chunking_for_payload_columns(
+  std::size_t chunk_read_limit,
+  std::size_t pass_read_limit,
+  cudf::host_span<size_type const> row_group_indices,
+  cudf::column_view const& row_mask,
+  use_data_page_mask mask_data_pages,
+  cudf::host_span<cudf::device_span<uint8_t const> const> column_chunk_data,
+  cudf::host_span<std::vector<cpu_page_header> const> cpu_pages,
+  parquet_reader_options const& options,
+  rmm::cuda_stream_view stream,
+  rmm::device_async_resource_ref mr) const
+{
+  auto const input_row_group_indices =
+    std::vector<std::vector<size_type>>{{row_group_indices.begin(), row_group_indices.end()}};
+
+  return _impl->setup_chunking_for_payload_columns(chunk_read_limit,
+                                                   pass_read_limit,
+                                                   input_row_group_indices,
+                                                   row_mask,
+                                                   mask_data_pages,
+                                                   column_chunk_data,
+                                                   cpu_pages,
+                                                   options,
+                                                   stream,
+                                                   mr);
+}
+
 table_with_metadata hybrid_scan_reader::materialize_payload_columns_chunk(
   cudf::column_view const& row_mask) const
 {

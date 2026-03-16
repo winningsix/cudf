@@ -50,6 +50,28 @@ enum class use_data_page_mask : bool {
 };
 
 /**
+ * @brief CPU pre-parsed page header information.
+ *
+ * When the caller has already parsed Parquet page headers on the CPU
+ * (e.g. from pinned host memory before H2D transfer), this struct
+ * provides the parsed metadata so the GPU page-header parsing kernels
+ * and their associated synchronizations can be skipped.
+ */
+struct cpu_page_header {
+  int32_t page_type;              ///< PageType enum value (0=DATA, 2=DICT, 3=DATA_V2)
+  int32_t compressed_page_size;   ///< compressed data size in bytes
+  int32_t uncompressed_page_size; ///< uncompressed data size in bytes
+  int32_t num_values;             ///< number of values in this page
+  int32_t encoding;               ///< Encoding enum value
+  int32_t definition_level_encoding; ///< Encoding for def levels
+  int32_t repetition_level_encoding; ///< Encoding for rep levels
+  size_t  data_offset;            ///< byte offset of page data from chunk start
+  int32_t lvl_bytes_def;          ///< V2: definition level bytes (0 for V1)
+  int32_t lvl_bytes_rep;          ///< V2: repetition level bytes (0 for V1)
+  bool    is_compressed;          ///< V2: whether page data is compressed
+};
+
+/**
  * @brief The experimental parquet reader class to optimally read parquet files subject to
  *        highly selective filters, called a Hybrid Scan operation
  *
@@ -620,6 +642,36 @@ class hybrid_scan_reader {
     rmm::device_async_resource_ref mr) const;
 
   /**
+   * @brief Setup chunking with CPU pre-parsed page headers, skipping GPU header parsing.
+   *
+   * This overload accepts page headers that were already parsed on the CPU,
+   * eliminating 4 cudaStreamSynchronize calls that would otherwise be needed
+   * for GPU-side page header counting, decoding, and sorting.
+   *
+   * @param chunk_read_limit Limit on total number of bytes to be returned per table chunk
+   * @param pass_read_limit Limit on memory used for reading and decompressing data
+   * @param row_group_indices Input row group indices
+   * @param row_mask Boolean column indicating which rows to read
+   * @param mask_data_pages Whether to build a data page mask
+   * @param column_chunk_data Device spans of column chunk data
+   * @param cpu_pages Pre-parsed page headers, one vector per column chunk
+   * @param options Parquet reader options
+   * @param stream CUDA stream
+   * @param mr Device memory resource
+   */
+  void setup_chunking_for_payload_columns(
+    std::size_t chunk_read_limit,
+    std::size_t pass_read_limit,
+    cudf::host_span<size_type const> row_group_indices,
+    cudf::column_view const& row_mask,
+    use_data_page_mask mask_data_pages,
+    cudf::host_span<cudf::device_span<uint8_t const> const> column_chunk_data,
+    cudf::host_span<std::vector<cpu_page_header> const> cpu_pages,
+    parquet_reader_options const& options,
+    rmm::cuda_stream_view stream,
+    rmm::device_async_resource_ref mr) const;
+
+  /**
    * @brief Materializes a chunk of payload columns and applies the corresponding range of input row
    * mask to the output table chunk
    *
@@ -675,3 +727,4 @@ class hybrid_scan_reader {
 
 }  // namespace io::parquet::experimental
 }  // namespace CUDF_EXPORT cudf
+

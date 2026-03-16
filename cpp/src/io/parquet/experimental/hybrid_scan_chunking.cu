@@ -121,7 +121,11 @@ void hybrid_scan_reader_impl::setup_next_pass(
     pass.num_rows  = _file_itm_data.global_num_rows;
 
     // Setup page information for the chunk (which we can access without decompressing)
-    setup_compressed_data(column_chunk_data);
+    if (_cpu_preparsed_pages.has_value()) {
+      setup_compressed_data_with_cpu_pages(column_chunk_data, _cpu_preparsed_pages.value());
+    } else {
+      setup_compressed_data(column_chunk_data);
+    }
 
     // detect malformed columns.
     // - we have seen some cases in the wild where we have a row group containing N
